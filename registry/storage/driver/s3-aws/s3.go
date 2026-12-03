@@ -29,8 +29,6 @@ import (
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/aws/aws-sdk-go/aws/credentials"
-	"github.com/aws/aws-sdk-go/aws/credentials/ec2rolecreds"
-	"github.com/aws/aws-sdk-go/aws/ec2metadata"
 	"github.com/aws/aws-sdk-go/aws/endpoints"
 	"github.com/aws/aws-sdk-go/aws/request"
 	"github.com/aws/aws-sdk-go/aws/session"
@@ -164,16 +162,8 @@ type Driver struct {
 }
 
 // FromParameters constructs a new Driver with a given parameters map
-// Required parameters:
-// - accesskey
-// - secretkey
-// - region
-// - bucket
-// - encrypt
+// If accesskey and secretkey are omitted, the AWS SDK resolves credentials.
 func FromParameters(parameters map[string]interface{}) (*Driver, error) {
-	// Providing no values for these is valid in case the user is authenticating
-	// with an IAM on an ec2 instance (in which case the instance credentials will
-	// be summoned when GetAuth is called)
 	accessKey := parameters["accesskey"]
 	if accessKey == nil {
 		accessKey = ""
@@ -406,31 +396,22 @@ func New(params DriverParameters) (*Driver, error) {
 		return nil, fmt.Errorf("on Amazon S3 this storage driver can only be used with v4 authentication")
 	}
 
-	awsConfig := aws.NewConfig()
-	sess, err := session.NewSession()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create new session: %v", err)
+	sessionConfig := aws.NewConfig().WithRegion(params.Region)
+	if params.AccessKey != "" && params.SecretKey != "" {
+		sessionConfig.WithCredentials(credentials.NewStaticCredentials(params.AccessKey, params.SecretKey, params.SessionToken))
 	}
-	creds := credentials.NewChainCredentials([]credentials.Provider{
-		&credentials.StaticProvider{
-			Value: credentials.Value{
-				AccessKeyID:     params.AccessKey,
-				SecretAccessKey: params.SecretKey,
-				SessionToken:    params.SessionToken,
-			},
-		},
-		&credentials.EnvProvider{},
-		&credentials.SharedCredentialsProvider{},
-		&ec2rolecreds.EC2RoleProvider{Client: ec2metadata.New(sess)},
-	})
+	sess, err := session.NewSession(sessionConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create new session: %w", err)
+	}
 
+	// Keep S3 endpoint and transport settings local to the S3 client.
+	awsConfig := aws.NewConfig()
 	if params.RegionEndpoint != "" {
 		awsConfig.WithS3ForcePathStyle(true)
 		awsConfig.WithEndpoint(params.RegionEndpoint)
 	}
 
-	awsConfig.WithCredentials(creds)
-	awsConfig.WithRegion(params.Region)
 	awsConfig.WithDisableSSL(!params.Secure)
 
 	if params.UserAgent != "" || params.SkipVerify {
@@ -451,11 +432,7 @@ func New(params DriverParameters) (*Driver, error) {
 		}
 	}
 
-	sess, err = session.NewSession(awsConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create new session with aws config: %v", err)
-	}
-	s3obj := s3.New(sess)
+	s3obj := s3.New(sess, awsConfig)
 
 	// enable S3 compatible signature v2 signing instead
 	if !params.V4Auth {
