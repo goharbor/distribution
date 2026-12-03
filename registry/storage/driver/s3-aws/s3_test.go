@@ -3,8 +3,12 @@ package s3
 import (
 	"bytes"
 	"crypto/rand"
+	"io"
 	"io/ioutil"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -321,5 +325,55 @@ func TestMoveWithMultipartCopy(t *testing.T) {
 	case storagedriver.PathNotFoundError:
 	default:
 		t.Fatalf("unexpected error getting content: %v", err)
+	}
+}
+
+func TestS3CredentialResolution(t *testing.T) {
+	for _, key := range []string{
+		"AWS_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_KEY", "AWS_SECRET_ACCESS_KEY",
+		"AWS_SESSION_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_PROFILE",
+		"AWS_DEFAULT_PROFILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+	} {
+		t.Setenv(key, "")
+	}
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	tokenFile := filepath.Join(dir, "token")
+	if err := os.WriteFile(tokenFile, []byte("pod-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "pod-token" {
+			t.Errorf("unexpected authorization header %q", got)
+		}
+		io.WriteString(w, `{"AccessKeyId":"pod-key","SecretAccessKey":"pod-secret","Token":"pod-session","Expiration":"2099-01-01T00:00:00Z"}`)
+	}))
+	defer endpoint.Close()
+	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", endpoint.URL)
+	t.Setenv("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", tokenFile)
+
+	for _, tc := range []struct{ name, access, secret, wantKey, wantToken string }{
+		{"pod identity", "", "", "pod-key", "pod-session"},
+		{"incomplete configured credentials", "incomplete", "", "pod-key", "pod-session"},
+		{"configured credentials", "configured-key", "configured-secret", "configured-key", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := FromParameters(map[string]interface{}{
+				"region": "us-east-1", "bucket": "test-bucket",
+				"accesskey": tc.access, "secretkey": tc.secret,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			creds, err := d.StorageDriver.(*driver).S3.Config.Credentials.Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if creds.AccessKeyID != tc.wantKey || creds.SessionToken != tc.wantToken {
+				t.Errorf("unexpected credentials from %s", creds.ProviderName)
+			}
+		})
 	}
 }
