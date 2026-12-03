@@ -43,6 +43,7 @@ import (
 	"github.com/docker/libtrust"
 	"github.com/gomodule/redigo/redis"
 	"github.com/gorilla/mux"
+	promclient "github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 )
 
@@ -52,6 +53,18 @@ const randomSecretSize = 32
 
 // defaultCheckInterval is the default time in between health checks
 const defaultCheckInterval = 10 * time.Second
+
+// harborHTTPDurationBuckets spreads 17 logarithmic buckets from 5ms to 30min.
+// go-metrics' default stops at 60s; multi-GB layers in production regularly
+// take minutes to pull/push, so without the extra upper buckets the slow tail
+// all collapses into +Inf and histogram_quantile() is capped at 60s.
+var harborHTTPDurationBuckets = promclient.ExponentialBucketsRange(0.005, 1800, 17)
+
+// harborHTTPPayloadBuckets extends go-metrics' default request/response size
+// buckets (1KB..2GB exponential) up to 16GB (25 buckets, factor 2) so that
+// multi-GB blob transfers are no longer capped at the 2GB bucket and fall
+// into +Inf.
+var harborHTTPPayloadBuckets = promclient.ExponentialBuckets(1024, 2, 25)
 
 // App is a global registry application object. Shared resources can be placed
 // on this object that will be accessible from all requests. Any writable
@@ -432,7 +445,14 @@ func (app *App) register(routeName string, dispatch dispatchFunc) {
 	// Chain the handler with prometheus instrumented handler
 	if app.Config.HTTP.Debug.Prometheus.Enabled {
 		namespace := metrics.NewNamespace(prometheus.NamespacePrefix, "http", nil)
-		httpMetrics := namespace.NewDefaultHttpMetrics(strings.Replace(routeName, "-", "_", -1))
+		httpMetrics := namespace.NewHttpMetricsWithOpts(
+			strings.Replace(routeName, "-", "_", -1),
+			metrics.HTTPHandlerOpts{
+				DurationBuckets:     harborHTTPDurationBuckets,
+				RequestSizeBuckets:  harborHTTPPayloadBuckets,
+				ResponseSizeBuckets: harborHTTPPayloadBuckets,
+			},
+		)
 		metrics.Register(namespace)
 		handler = metrics.InstrumentHandler(httpMetrics, handler)
 	}
