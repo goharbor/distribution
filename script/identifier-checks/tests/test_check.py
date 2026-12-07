@@ -21,7 +21,7 @@ SPEC.loader.exec_module(check)
 def setUpModule():
     # Self-tests must not publish synthetic findings into the workflow summary.
     global report_environment
-    report_environment = patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""})
+    report_environment = patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": "", "CHECK_BASE_BRANCH": ""})
     report_environment.start()
 
 

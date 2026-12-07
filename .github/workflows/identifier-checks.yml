@@ -18,8 +18,6 @@ jobs:
     name: Identifier checks
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CHECK_BASE_BRANCH: release/2.8
     steps:
       - name: Checkout source and complete history
         uses: actions/checkout@v4
@@ -54,6 +52,8 @@ jobs:
 
       - name: Scan changed product inputs or the complete merged product
         if: ${{ !cancelled() }}
+        env:
+          CHECK_BASE_BRANCH: release/2.8
         run: python script/identifier-checks/check.py event --report "$RUNNER_TEMP/identifier-report/code.json"
 
       - name: Upload redacted reports
