@@ -96,6 +96,8 @@ def first_parent(repo, sha):
 
 def select_scans(repo, event):
     kind = os.environ["GITHUB_EVENT_NAME"]
+    if kind == "push" and event.get("deleted"):
+        return []
     if kind == "pull_request" and event.get("action") == "closed":
         if not event["pull_request"].get("merged"):
             return []
@@ -128,9 +130,9 @@ def changed_ranges(repo, sha, base, paths):
     changed = set(filter(None, names.decode().split("\0")))
     for path in sorted(set(paths) & changed):
         if base:
-            command = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, sha, "--", path)
+            command = ("diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", base, sha, "--", path)
         else:
-            command = ("show", "--format=", "--root", "--no-ext-diff", "--no-textconv", "--unified=0", sha, "--", path)
+            command = ("show", "--text", "--format=", "--root", "--no-ext-diff", "--no-textconv", "--unified=0", sha, "--", path)
         hunks = []
         for line in git(repo, *command).decode(errors="replace").splitlines():
             match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)

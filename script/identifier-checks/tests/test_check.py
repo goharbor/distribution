@@ -97,6 +97,12 @@ class CommitTests(unittest.TestCase):
         for kind in ("workflow_dispatch", "merge_group"):
             self.assertEqual(self.select(kind, {}, self.base), [self.base])
 
+    def test_deleted_push_does_not_resolve_zero_revision(self):
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}), \
+             patch.object(check, "select_commits") as select:
+            self.assertEqual(check.select_scans(self.repo, {"deleted": True, "after": "0" * 40}), [])
+        select.assert_not_called()
+
     def test_event_policy_uses_changes_before_merge_and_full_product_after_merge(self):
         head = self.commit("docs.txt", "documentation")
         push = {"before": self.base, "after": head, "ref": "refs/heads/feature", "repository": {"default_branch": "main"}}
@@ -126,6 +132,42 @@ class CommitTests(unittest.TestCase):
         head = self.commit("assets/[a].conf", "changed\n")
         changes = check.changed_ranges(self.repo, head, base, {"assets/a.conf", "assets/[a].conf"})
         self.assertEqual(changes, {"assets/[a].conf": [(1, 1)]})
+
+    def test_changed_ranges_include_files_marked_as_binary(self):
+        base = self.commit(".gitattributes", "*.go -diff\n*.mod -diff\n")
+        head = self.commit("cmd/registry/main.go", "package main\nfunc main() { println(1) }\n")
+        path = "cmd/registry/main.go"
+        self.assertEqual(check.changed_ranges(self.repo, head, base, {path}), {path: [(2, 2)]})
+        self.assertEqual(check.changed_ranges(self.repo, self.initial, None, {"go.mod"}), {"go.mod": [(1, 3)]})
+
+    def test_prior_findings_are_matched_by_content_and_count(self):
+        path = "cmd/registry/main.go"
+
+        def scanner(root):
+            lines = (root / path).read_text().splitlines()
+            count = 2 if "duplicate" in lines else 1 if "enabled" in lines else 0
+            line = lines.index("sink") + 1
+            return [check.finding("semgrep", "test-rule", path, line, "candidate") for _ in range(count)]
+
+        cases = [
+            ("enabled\nsink\n", "inserted\nenabled\nsink\n", 0),
+            ("disabled\nsink\n", "enabled\nsink\n", 1),
+            ("enabled\nsink\n", "duplicate\nsink\n", 1),
+        ]
+        for previous, current, expected in cases:
+            with self.subTest(previous=previous, current=current):
+                base = (self.git("rev-parse", "HEAD") if (self.repo / path).read_text() == previous
+                        else self.commit(path, previous))
+                head = self.commit(path, current)
+                with patch.object(check, "load_targets", return_value={"entrypoints": [], "tags": [], "platforms": []}), \
+                     patch.object(check, "discover_files", return_value={path}), \
+                     patch.object(check, "scan_code", side_effect=scanner), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    result = check.scan_revision(self.repo, head, base, "changes")
+                self.assertNotIn("error", result, result)
+                self.assertEqual(len(result["findings"]), expected, result)
+                if expected:
+                    self.assertEqual(result["findings"][0]["change_reason"], "New finding in a changed product file")
 
     def test_snapshot_ignores_export_ignore_and_never_follows_symlinks(self):
         self.commit(".gitattributes", "hidden.go export-ignore\n")

@@ -14,7 +14,7 @@ permissions:
 # Do not cancel older pushes: every introduced commit must finish scanning.
 jobs:
   checks:
-    if: ${{ github.event_name != 'pull_request' || github.event.action != 'closed' || github.event.pull_request.merged }}
+    if: ${{ (github.event_name != 'push' || !github.event.deleted) && (github.event_name != 'pull_request' || github.event.action != 'closed' || github.event.pull_request.merged) }}
     name: Identifier checks
     runs-on: ubuntu-latest
     timeout-minutes: 60
