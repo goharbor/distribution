@@ -163,17 +163,38 @@ func write(request *http.Request) {
         changes = check.changed_ranges(self.repo, head, base, {"assets/a.conf", "assets/[a].conf"})
         self.assertEqual(changes, {"assets/[a].conf": [(1, 1)]})
 
-    def test_snapshot_ignores_export_ignore_and_never_follows_symlinks(self):
+    def test_changed_files_without_added_hunks_are_still_compared(self):
+        base = self.commit("cmd/registry/main.go", "package main\nvar secret = redact(value)\nfunc main() {}\n")
+        head = self.commit("cmd/registry/main.go", "package main\nfunc main() {}\n")
+        path = "cmd/registry/main.go"
+        self.assertEqual(check.changed_ranges(self.repo, head, base, {path}), {path: []})
+        with patch.object(check, "discover_files", return_value={path}), \
+             patch.object(check, "scan_secrets", side_effect=lambda root: [check.finding("test", "rule", path, 1, "candidate")] if "redact" not in (root / path).read_text() else []), \
+             patch.object(check, "scan_code", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            entry = check.scan_revision(self.repo, head, base, "changes")
+        self.assertNotIn("error", entry, entry)
+        self.assertEqual(len(entry["findings"]), 1)
+
+    def test_binary_attributed_changes_are_retained(self):
+        self.commit(".gitattributes", "cmd/registry/main.go -diff\n")
+        base = self.git("rev-parse", "HEAD")
+        head = self.commit("cmd/registry/main.go", "package main\nfunc main() { println(1) }\n")
+        self.assertEqual(check.changed_ranges(self.repo, head, base, {"cmd/registry/main.go"}),
+                         {"cmd/registry/main.go": []})
+
+    def test_snapshot_ignores_export_ignore_and_rejects_symlinks(self):
         self.commit(".gitattributes", "hidden.go export-ignore\n")
-        self.commit("hidden.go", "package hidden")
-        (self.repo / "outside-link").symlink_to("/etc/passwd")
-        self.git("add", "outside-link")
-        sha = self.commit("last.txt", "last")
+        sha = self.commit("hidden.go", "package hidden")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             check.export_snapshot(self.repo, sha, root)
             self.assertEqual((root / "hidden.go").read_text(), "package hidden")
-            self.assertFalse((root / "outside-link").exists())
+        (self.repo / "outside-link").symlink_to("/etc/passwd")
+        self.git("add", "outside-link")
+        sha = self.commit("last.txt", "last")
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(check.ScanError):
+                check.export_snapshot(self.repo, sha, Path(temporary))
 
 
 

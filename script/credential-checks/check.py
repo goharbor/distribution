@@ -138,8 +138,9 @@ def changed_ranges(repo, sha, base, paths):
                 start, count = int(match[1]), int(match[2] or 1)
                 if count:
                     hunks.append((start, start + count - 1))
-        if hunks:
-            ranges[path] = hunks
+        # Even without added lines (or when Git treats the file as binary),
+        # scan the file and compare findings against its previous contents.
+        ranges[path] = hunks
     return ranges
 
 
@@ -166,8 +167,10 @@ def export_snapshot(repo, sha, destination):
             # import that needs this unmaterialized source fails Go discovery.
             continue
         if mode == b"120000":
-            # Do not dereference attacker-controlled symlinks outside the tree.
-            continue
+            # Omitting a symlink can silently remove a Go compilation input.
+            # Reject it rather than follow an untrusted target or report an
+            # incomplete snapshot as clean.
+            raise ScanError("Tracked symlinks cannot be safely scanned")
         if kind != b"blob":
             raise ScanError("Unsupported source tree entry")
         blobs.append((path, oid))
