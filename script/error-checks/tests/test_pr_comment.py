@@ -132,7 +132,8 @@ class PullRequestCommentTests(unittest.TestCase):
         self.assertEqual(publisher.publish(api, 100, "example/project"), [7])
 
     def test_missing_or_malformed_report_is_incomplete_even_when_run_is_green(self):
-        for archive in (None, b"not a ZIP file", report_archive([{"scope": "binary-changes", "findings": [{"line": "invalid"}]}])):
+        for archive in (None, b"not a ZIP file", report_archive([{"scope": "binary-changes", "findings": [{"line": "invalid"}]}]),
+                        *(report_archive([scan]) for scan in ({}, {"findings": {}}, {"findings": ""}, {"findings": None}))):
             api = FakeGitHub()
             api.run["conclusion"] = "success"
             api.missing = archive is None

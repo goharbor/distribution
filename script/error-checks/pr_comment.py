@@ -86,6 +86,8 @@ def read_report(archive):
     scans = []
     count = 0
     for scan in report["scans"]:
+        if not isinstance(scan, dict) or not isinstance(scan.get("findings"), list):
+            raise PublishError("Invalid scan findings")
         sha = scan.get("commit", "")
         if sha and not re.fullmatch(r"[0-9a-fA-F]{40,64}", sha):
             raise PublishError("Invalid scan revision")
@@ -95,7 +97,7 @@ def read_report(archive):
         cleaned = {"commit": sha, "scope": scope, "findings": []}
         if scan.get("error"):
             cleaned["error"] = "Scan did not complete"
-        for item in scan.get("findings", []):
+        for item in scan["findings"]:
             count += 1
             path = item.get("path", "")
             rule = item.get("rule", "")

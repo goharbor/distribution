@@ -96,6 +96,8 @@ def first_parent(repo, sha):
 
 def select_scans(repo, event):
     kind = os.environ["GITHUB_EVENT_NAME"]
+    if kind == "push" and event.get("deleted"):
+        return []
     if kind == "pull_request" and event.get("action") == "closed":
         if not event["pull_request"].get("merged"):
             return []
@@ -138,8 +140,8 @@ def changed_ranges(repo, sha, base, paths):
                 start, count = int(match[1]), int(match[2] or 1)
                 if count:
                     hunks.append((start, start + count - 1))
-        if hunks:
-            ranges[path] = hunks
+        # Deleted lines and binary diffs still need before/after comparison.
+        ranges[path] = hunks
     return ranges
 
 
@@ -198,7 +200,7 @@ def relative_path(path, root):
     return source.relative_to(root).as_posix() if source.is_absolute() else source.as_posix()
 
 
-def message_findings(text, path, line, *, misspelled=False):
+def message_findings(text, path, line, *, end_line=None, misspelled=False):
     issues = []
     self_service = False
     for clause in re.split(r"[.!?;\n]", text):
@@ -215,7 +217,7 @@ def message_findings(text, path, line, *, misspelled=False):
         issues.append(("error-repeated-word", "Correct a repeated word in the error message."))
     if misspelled:
         issues.append(("error-spelling", "Correct spelling in the error message (codespell)."))
-    return [finding("message-policy", rule, path, line, message)
+    return [finding("message-policy", rule, path, line, message, end_line)
             for rule, message in issues]
 
 
@@ -268,13 +270,13 @@ def scan_code(root):
                 if not message.startswith(prefix):
                     raise ScanError("Missing extracted error message")
                 text = message[len(prefix):]
-                messages.append((text, path, line))
+                messages.append((text, path, line, item["end"]["line"]))
             else:
                 entry = finding("semgrep", rule, path, line, item["extra"]["message"], item["end"]["line"])
                 findings.append(entry)
-        misspelled = misspelled_messages([text for text, _, _ in messages], temporary)
-        for index, (text, path, line) in enumerate(messages):
-            findings.extend(message_findings(text, path, line, misspelled=index in misspelled))
+        misspelled = misspelled_messages([text for text, _, _, _ in messages], temporary)
+        for index, (text, path, line, end_line) in enumerate(messages):
+            findings.extend(message_findings(text, path, line, end_line=end_line, misspelled=index in misspelled))
         return findings
 
 

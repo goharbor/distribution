@@ -120,6 +120,26 @@ class CommitTests(unittest.TestCase):
         with self.assertRaises(check.ScanError):
             self.select("push", {"before": "f" * 40, "after": self.base}, self.base)
 
+    def test_deleted_pushes_skip_scan_selection(self):
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "GITHUB_SHA": "0" * 40}), \
+             patch.object(check, "select_commits") as select_commits:
+            for ref in ("refs/heads/topic", "refs/heads/release/2.8"):
+                self.assertEqual(check.select_scans(self.repo, {"deleted": True, "after": "0" * 40, "ref": ref}), [])
+            select_commits.assert_not_called()
+
+    def test_deletion_only_file_is_scanned_and_compared(self):
+        path = "cmd/registry/main.go"
+        base = self.commit(path, "package main\nfunc main() {\nreturn\n}\n")
+        head = self.commit(path, "package main\nfunc main() {\n}\n")
+        self.assertEqual(check.changed_ranges(self.repo, head, base, {path}), {path: []})
+        def scanner(root):
+            return [] if "return" in (root / path).read_text() else [check.finding("semgrep", "swallowed", path, 2, "error")]
+        with patch.object(check, "discover_files", return_value={path}), \
+             patch.object(check, "scan_code", side_effect=scanner), contextlib.redirect_stdout(io.StringIO()):
+            entry = check.scan_revision(self.repo, head, base, "changes")
+        self.assertNotIn("error", entry, entry)
+        self.assertEqual(len(entry["findings"]), 1)
+
     def test_changed_ranges_treat_embedded_asset_names_as_literal_paths(self):
         self.commit("assets/a.conf", "safe\n")
         base = self.commit("assets/[a].conf", "safe\n")
@@ -166,6 +186,19 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("error-repeated-word", self.message_rules("Check the the DNS server"))
         self.assertIn("error-spelling", self.message_rules("Check the occured error", spelling_exit=65))
         self.assertEqual(self.message_rules("Invalid port: set a port from 1 to 65535 and retry"), set())
+
+    def test_multiline_message_preserves_semgrep_span(self):
+        result = {"results": [{"check_id": "go-error-message-text", "path": "main.go",
+                               "start": {"line": 2}, "end": {"line": 4},
+                               "extra": {"message": "Error message candidate: connection failed"}}]}
+        def run_scanner(command, **kwargs):
+            Path(command[command.index("--json-output") + 1]).write_text(json.dumps(result))
+        with tempfile.TemporaryDirectory() as temporary, \
+             patch.object(check, "run", side_effect=run_scanner), \
+             patch.object(check, "misspelled_messages", return_value=set()):
+            findings = check.scan_code(Path(temporary))
+        self.assertEqual(findings[0]["end_line"], 4)
+        self.assertTrue(check.touches_change(findings[0], {"main.go": [(4, 4)]}))
 
 
     def test_build_failure_and_findings_fail_gate(self):
