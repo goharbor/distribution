@@ -143,7 +143,7 @@ class CommitTests(unittest.TestCase):
     def test_prior_findings_are_matched_by_content_and_count(self):
         path = "cmd/registry/main.go"
 
-        def scanner(root):
+        def scanner(root, **_):
             lines = (root / path).read_text().splitlines()
             count = 2 if "duplicate" in lines else 1 if "enabled" in lines else 0
             line = lines.index("sink") + 1
@@ -203,8 +203,36 @@ class PolicyTests(unittest.TestCase):
 
 
 
-@unittest.skipUnless(shutil.which("semgrep") and shutil.which("codespell"),
-                     "requires pinned Semgrep and codespell")
+UUID_COMPARISONS = """package example
+type Text struct { UUID string }
+type Binary struct { UUID [16]byte }
+func compare(uuid, uuidText, other string, a, b Text, x, y Binary) {
+    _ = uuid == other
+    _ = a.UUID != b.UUID
+    _ = x.UUID == y.UUID
+    _ = uuid == ""
+    _ = uuid == uuidText
+}
+"""
+
+
+class UUIDTypeTests(unittest.TestCase):
+    def test_only_string_uuid_comparisons_are_reported(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "main.go").write_text(UUID_COMPARISONS)
+            upload = root / "registry/handlers/blobupload.go"
+            upload.parent.mkdir(parents=True)
+            upload.write_text("""package handlers
+type state struct { UUID string }
+func upload(state, buh state) bool { return state.UUID != buh.UUID }
+""")
+            locations = check.typed_uuid_comparisons(root, ["main.go", upload.relative_to(root).as_posix()])
+        self.assertEqual({(path, line) for path, line, _, _, _ in locations},
+                         {("main.go", 5), ("main.go", 6), ("main.go", 9)})
+
+
+@unittest.skipUnless(shutil.which("semgrep"), "requires pinned Semgrep")
 class SemgrepIntegrationTests(unittest.TestCase):
     def scan(self, text, extra=None):
         with tempfile.TemporaryDirectory() as temporary:
@@ -234,6 +262,20 @@ func f(hostname, other string) bool {
 }
 ''', {".semgrepignore": "main.go\n", ".gitignore": "main.go\n"})
         self.assertIn("go-case-sensitive-network-name", {item["rule"] for item in findings})
+
+    def test_uuid_candidates_are_filtered_by_go_type(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            inputs = Path(temporary) / "inputs"
+            source.mkdir()
+            inputs.mkdir()
+            declarations, comparisons = UUID_COMPARISONS.split("func ", 1)
+            (source / "types.go").write_text(declarations)
+            (source / "main.go").write_text("package example\nfunc " + comparisons)
+            shutil.copyfile(source / "main.go", inputs / "main.go")
+            findings = check.scan_code(inputs, source=source, compiled={"main.go", "types.go"})
+        self.assertEqual(sorted((item["rule"], item["line"]) for item in findings),
+                         [("go-case-sensitive-uuid-text", line) for line in (3, 4, 7)])
 
 
 if __name__ == "__main__":

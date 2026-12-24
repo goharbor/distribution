@@ -235,7 +235,20 @@ def misspelled_messages(messages, temporary):
     return indices
 
 
-def scan_code(root):
+def typed_uuid_comparisons(root, paths):
+    helper = Path(__file__).with_name("uuid_text.go").resolve()
+    environment = {**os.environ, "GOFLAGS": "", "GOWORK": "off",
+                   "GOENV": "off", "GOTOOLCHAIN": "local", "GO111MODULE": "off"}
+    environment.setdefault("GOCACHE", str(Path(tempfile.gettempdir()) / "identifier-go-cache"))
+    checked = run(["go", "run", str(helper), str(root.resolve())], cwd=root, env=environment,
+                  input=json.dumps(sorted(paths)).encode())
+    return {
+        (item["path"], item["line"], item["column"], item["end_line"], item["end_column"])
+        for item in json.loads(checked.stdout)
+    }
+
+
+def scan_code(root, *, source=None, compiled=None):
     with tempfile.TemporaryDirectory(prefix="semgrep-report-") as temporary:
         report = Path(temporary) / "report.json"
         # Disable ignore files, inline nosemgrep and automatic registry rules.
@@ -258,10 +271,33 @@ def scan_code(root):
             raise ScanError("Semgrep reported incomplete analysis")
         findings = []
         messages = []
+        candidate_dirs = {
+            PurePosixPath(relative_path(item["path"], root)).parent
+            for item in raw["results"]
+            if item["check_id"].split(".")[-1] == "go-case-sensitive-uuid-typed"
+        }
+        typed_uuid = set()
+        if candidate_dirs:
+            files = compiled if compiled is not None else (
+                path.relative_to(root).as_posix() for path in root.rglob("*.go")
+            )
+            type_inputs = {path for path in files if path.endswith(".go")
+                           and PurePosixPath(path).parent in candidate_dirs}
+            typed_uuid = typed_uuid_comparisons(source or root, type_inputs)
+        reported_uuid = set()
         for item in raw["results"]:
             rule = item["check_id"].split(".")[-1]
             path = relative_path(item["path"], root)
             line = item["start"]["line"]
+            if rule in {"go-case-sensitive-uuid-typed", "go-case-sensitive-uuid-text"}:
+                start, end = item["start"], item["end"]
+                location = (path, line, start["col"], end["line"], end["col"])
+                if rule == "go-case-sensitive-uuid-typed" and location not in typed_uuid:
+                    continue
+                if location in reported_uuid:
+                    continue
+                reported_uuid.add(location)
+                rule = "go-case-sensitive-uuid-text"
             if rule == "go-error-message-text":
                 # The public CLI JSON formatter omits metavars. Use Semgrep's
                 # supported message interpolation to obtain the focused text.
@@ -359,7 +395,7 @@ def scan_revision(repo, sha, base=None, mode="full", scope_cache=None):
             return entry
         for name, scanner in (("semgrep", scan_code),):
             try:
-                results = scanner(inputs)
+                results = scanner(inputs, source=root, compiled=compiled)
                 if mode == "changes":
                     direct = [item for item in results if item["path"] in newly_compiled or touches_change(item, changes)]
                     indirect = [item for item in results if item not in direct]
@@ -374,7 +410,7 @@ def scan_revision(repo, sha, base=None, mode="full", scope_cache=None):
                             target = prior_inputs / path
                             target.parent.mkdir(parents=True, exist_ok=True)
                             shutil.copyfile(before / path, target)
-                        prior = scanner(prior_inputs)
+                        prior = scanner(prior_inputs, source=before, compiled=scope_cache[base])
                         counts = Counter(match_key(item, prior_inputs) for item in prior)
                         for item in indirect:
                             key = match_key(item, inputs)

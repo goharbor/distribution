@@ -35,7 +35,7 @@ func identifiers(hostname, other, clusterName, uuidString, certAlias string) boo
 }
 
 func uuidValues(uuid [16]byte, other [16]byte) bool {
-	// ok: go-case-sensitive-uuid-string, go-case-sensitive-uuid-text
+	// ruleid: go-case-sensitive-uuid-typed
 	return uuid == other
 }
 

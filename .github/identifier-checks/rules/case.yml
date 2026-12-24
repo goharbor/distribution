@@ -68,6 +68,25 @@ rules:
       - pattern-not: '"" == $UUID'
       - pattern-not: '"" != $UUID'
 
+  # check.py verifies the Go type before reporting these candidates.
+  - id: go-case-sensitive-uuid-typed
+    languages: [go]
+    severity: ERROR
+    message: "UUID text accepts mixed case. Use EqualFold or parse both strings into UUID values before comparing."
+    patterns:
+      - pattern-either:
+          - pattern: $UUID == $OTHER
+          - pattern: $UUID != $OTHER
+          - pattern: $OTHER == $UUID
+          - pattern: $OTHER != $UUID
+      - metavariable-regex:
+          metavariable: $UUID
+          regex: '(?i)^(?:[\w.]+\.)?\w*uuid$'
+      - pattern-not: $UUID == ""
+      - pattern-not: $UUID != ""
+      - pattern-not: '"" == $UUID'
+      - pattern-not: '"" != $UUID'
+
   - id: go-cluster-name-case-fold
     languages: [go]
     severity: ERROR
