@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 )
@@ -427,6 +428,14 @@ type Storage map[string]Parameters
 
 // Type returns the storage driver type, such as filesystem or s3
 func (storage Storage) Type() string {
+	driver, err := storage.driverType()
+	if err != nil {
+		panic(err.Error())
+	}
+	return driver
+}
+
+func (storage Storage) driverType() (string, error) {
 	var storageType []string
 
 	// Return only key in this map
@@ -445,12 +454,13 @@ func (storage Storage) Type() string {
 		}
 	}
 	if len(storageType) > 1 {
-		panic("multiple storage drivers specified in configuration or environment: " + strings.Join(storageType, ", "))
+		sort.Strings(storageType)
+		return "", fmt.Errorf("multiple storage drivers are configured (%s). Configure exactly one driver across the storage configuration and REGISTRY_STORAGE environment variables", strings.Join(storageType, ", "))
 	}
 	if len(storageType) == 1 {
-		return storageType[0]
+		return storageType[0], nil
 	}
-	return ""
+	return "", nil
 }
 
 // Parameters returns the Parameters map for a Storage configuration
@@ -469,26 +479,8 @@ func (storage *Storage) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	var storageMap map[string]Parameters
 	err := unmarshal(&storageMap)
 	if err == nil {
-		if len(storageMap) > 1 {
-			types := make([]string, 0, len(storageMap))
-			for k := range storageMap {
-				switch k {
-				case "maintenance":
-					// allow for configuration of maintenance
-				case "cache":
-					// allow configuration of caching
-				case "delete":
-					// allow configuration of delete
-				case "redirect":
-					// allow configuration of redirect
-				default:
-					types = append(types, k)
-				}
-			}
-
-			if len(types) > 1 {
-				return fmt.Errorf("must provide exactly one storage type. Provided: %v", types)
-			}
+		if _, err := Storage(storageMap).driverType(); err != nil {
+			return err
 		}
 		*storage = storageMap
 		return nil
@@ -693,7 +685,11 @@ func Parse(rd io.Reader) (*Configuration, error) {
 						v0_1.Catalog.MaxEntries = 1000
 					}
 
-					if v0_1.Storage.Type() == "" {
+					driver, err := v0_1.Storage.driverType()
+					if err != nil {
+						return nil, err
+					}
+					if driver == "" {
 						return nil, errors.New("no storage configuration provided")
 					}
 					return (*Configuration)(v0_1), nil

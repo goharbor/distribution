@@ -1260,6 +1260,12 @@ var routeDescriptors = []RouteDescriptor{
 						},
 						Failures: []ResponseDescriptor{
 							{
+								Description: "The blob chunk Content-Type is unsupported. Use application/octet-stream.",
+								StatusCode:  http.StatusUnsupportedMediaType,
+								ErrorCodes:  []errcode.ErrorCode{ErrorCodeUnsupportedMediaType},
+								Body:        BodyDescriptor{ContentType: "application/json; charset=utf-8", Format: errorsBody},
+							},
+							{
 								Description: "There was an error processing the upload and it must be restarted.",
 								StatusCode:  http.StatusBadRequest,
 								ErrorCodes: []errcode.ErrorCode{
@@ -1341,6 +1347,12 @@ var routeDescriptors = []RouteDescriptor{
 							},
 						},
 						Failures: []ResponseDescriptor{
+							{
+								Description: "The blob chunk Content-Type is unsupported. Use application/octet-stream.",
+								StatusCode:  http.StatusUnsupportedMediaType,
+								ErrorCodes:  []errcode.ErrorCode{ErrorCodeUnsupportedMediaType},
+								Body:        BodyDescriptor{ContentType: "application/json; charset=utf-8", Format: errorsBody},
+							},
 							{
 								Description: "There was an error processing the upload and it must be restarted.",
 								StatusCode:  http.StatusBadRequest,

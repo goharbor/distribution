@@ -313,7 +313,7 @@ func (imh *manifestHandler) PutManifest(w http.ResponseWriter, r *http.Request) 
 
 	if imh.Digest != "" {
 		if desc.Digest != imh.Digest {
-			dcontext.GetLogger(imh).Errorf("payload digest does match: %q != %q", desc.Digest, imh.Digest)
+			dcontext.GetLogger(imh).Errorf("Payload digest does not match the requested digest: got %q, expected %q", desc.Digest, imh.Digest)
 			imh.Errors = append(imh.Errors, v2.ErrorCodeDigestInvalid)
 			return
 		}
@@ -456,7 +456,7 @@ func (imh *manifestHandler) applyResourcePolicy(manifest distribution.Manifest) 
 		}
 	}
 	if !allowedClass {
-		return errcode.ErrorCodeDenied.WithMessage(fmt.Sprintf("registry does not allow %s manifest", class))
+		return errcode.ErrorCodeDenied.WithMessage(fmt.Sprintf("The registry does not allow %s manifests. Check the registry configuration for allowed manifest classes.", class))
 	}
 
 	resources := auth.AuthorizedResources(imh)
@@ -477,7 +477,7 @@ func (imh *manifestHandler) applyResourcePolicy(manifest distribution.Manifest) 
 
 	// resource was found but no matching class was found
 	if foundResource {
-		return errcode.ErrorCodeDenied.WithMessage(fmt.Sprintf("repository not authorized for %s manifest", class))
+		return errcode.ErrorCodeDenied.WithMessage(fmt.Sprintf("The repository is not authorized to store %s manifests. Check the repository permissions for this manifest class.", class))
 	}
 
 	return nil

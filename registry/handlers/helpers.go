@@ -9,17 +9,6 @@ import (
 	dcontext "github.com/docker/distribution/context"
 )
 
-// closeResources closes all the provided resources after running the target
-// handler.
-func closeResources(handler http.Handler, closers ...io.Closer) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, closer := range closers {
-			defer closer.Close()
-		}
-		handler.ServeHTTP(w, r)
-	})
-}
-
 // copyFullPayload copies the payload of an HTTP request to destWriter. If it
 // receives less content than expected, and the client disconnected during the
 // upload, it avoids sending a 400 error to keep the logs cleaner.
