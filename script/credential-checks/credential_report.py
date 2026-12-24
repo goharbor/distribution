@@ -165,8 +165,8 @@ def render_markdown(scans, findings, stats, environment, detail_limit=None):
              "Repeated matches across commits are counted once by tool, rule, file and line. These are candidates, not confirmed vulnerabilities; "
              "one correction may resolve several findings, and line movement may create separate entries.", ""]
     if any(scan.get("product") for scan in scans):
-        lines += ["Only configured product-binary compilation inputs are in scope. Changes-only results cover added/modified lines and newly included compilation inputs; "
-                  "they do not establish that the complete product is clean. Full-product results cover all selected repository compilation inputs.", ""]
+        lines += ["Scope includes product compilation inputs, release configuration, and CI files. Changes-only results cover changed and newly included inputs. "
+                  "Full scans cover every selected input.", ""]
     if any(scan.get("error") for scan in scans):
         lines += ["**Analysis is incomplete.** Resolve scanner errors before treating these counts or a missing match as complete coverage.", ""]
     lines += ["## Scan results", "", "| Snapshot | Scope | Product files scanned | Matches | Scanner | Build/test exit |",

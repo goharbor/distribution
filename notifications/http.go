@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	dcontext "github.com/docker/distribution/context"
 )
 
 // httpSink implements a single-flight, http notification endpoint. This is
@@ -85,7 +87,7 @@ func (hs *httpSink) Write(events ...Event) error {
 			listener.err(err, events...)
 		}
 
-		return fmt.Errorf("%v: error posting: %v", hs, err)
+		return fmt.Errorf("%v: error posting: %s", hs, dcontext.HTTPErrorForLog(err))
 	}
 	defer resp.Body.Close()
 
@@ -106,7 +108,7 @@ func (hs *httpSink) Write(events ...Event) error {
 		for _, listener := range hs.listeners {
 			listener.failure(resp.StatusCode, events...)
 		}
-		return fmt.Errorf("%v: response status %v unaccepted", hs, resp.Status)
+		return fmt.Errorf("%v: response status %d unaccepted", hs, resp.StatusCode)
 	}
 }
 
@@ -124,7 +126,7 @@ func (hs *httpSink) Close() error {
 }
 
 func (hs *httpSink) String() string {
-	return fmt.Sprintf("httpSink{%s}", hs.url)
+	return fmt.Sprintf("httpSink{%s}", SanitizeURL(hs.url))
 }
 
 type headerRoundTripper struct {

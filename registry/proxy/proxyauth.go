@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -44,7 +45,7 @@ func configureAuth(username, password, remoteURL string) (auth.CredentialStore, 
 	}
 
 	for _, url := range authURLs {
-		context.GetLogger(context.Background()).Infof("Discovered token authentication URL: %s", url)
+		context.GetLogger(context.Background()).Infof("Discovered token authentication URL: %s", context.URLForLog(url))
 		creds[url] = userpass{
 			username: username,
 			password: password,
@@ -59,7 +60,7 @@ func getAuthURLs(remoteURL string) ([]string, error) {
 
 	resp, err := http.Get(remoteURL + "/v2/")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("discover upstream authentication: %s", context.HTTPErrorForLog(err))
 	}
 	defer resp.Body.Close()
 
@@ -75,7 +76,7 @@ func getAuthURLs(remoteURL string) ([]string, error) {
 func ping(manager challenge.Manager, endpoint, versionHeader string) error {
 	resp, err := http.Get(endpoint)
 	if err != nil {
-		return err
+		return fmt.Errorf("establish upstream challenge: %s", context.HTTPErrorForLog(err))
 	}
 	defer resp.Body.Close()
 

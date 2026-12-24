@@ -94,7 +94,7 @@ class PullRequestCommentTests(unittest.TestCase):
         self.assertIn("Earlier scan only", body)
         scans[-1]["scope"] = "binary-full"
         body = publisher.render_comment(FakeGitHub().run, scans, "example/project")
-        self.assertIn("Coverage includes a full-product scan", body)
+        self.assertIn("Coverage includes a full scan", body)
 
     def test_fork_association_uses_service_metadata_when_run_has_no_pr_array(self):
         api = FakeGitHub()

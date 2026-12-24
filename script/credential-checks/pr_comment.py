@@ -133,14 +133,14 @@ def render_comment(run, scans, repository, server="https://github.com", detail_l
         title += f" — {stats['unique_findings']} candidate findings in {stats['files']} files"
     lines = [MARKER, f"<!-- source-run:{run_id}:{attempt} -->", "<details>", f"<summary>{title}</summary>", "",
              f"[Full summary, scan logs and report artifacts]({url})", "",
-             "Scope: product-binary compilation inputs. Results are candidates requiring review.", ""]
+             "Scope: product compilation inputs, release configuration, and CI files. Results are candidates requiring review.", ""]
     if stats is None:
         lines += ["A valid report was not available. Inspect the source run's checkout, tool self-tests and artifact upload steps; the scan is not verified."]
     else:
         if all(scan.get("scope") == "binary-changes" for scan in scans):
             lines += ["Coverage: changed product inputs only. This does not establish that the complete product is clean.", ""]
         elif any(scan.get("scope") == "binary-full" for scan in scans):
-            lines += ["Coverage includes a full-product scan of the selected compilation inputs.", ""]
+            lines += ["Coverage includes a full scan of the selected inputs.", ""]
         lines += ["| Measure | Count |", "| --- | ---: |",
                   f"| Unique candidate findings | {stats['unique_findings']} |",
                   f"| File/line locations | {stats['locations']} |",

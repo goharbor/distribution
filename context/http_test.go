@@ -16,9 +16,9 @@ func TestWithRequest(t *testing.T) {
 	start := time.Now()
 	req.Method = "GET"
 	req.Host = "example.com"
-	req.RequestURI = "/test-test"
+	req.RequestURI = "/test-test?_state=synthetic-state"
 	req.Header = make(http.Header)
-	req.Header.Set("Referer", "foo.com/referer")
+	req.Header.Set("Referer", "https://foo.com/referer?token=synthetic-token")
 	req.Header.Set("User-Agent", "test/0.1")
 
 	ctx := WithRequest(Background(), &req)
@@ -43,11 +43,11 @@ func TestWithRequest(t *testing.T) {
 		},
 		{
 			key:      "http.request.uri",
-			expected: req.RequestURI,
+			expected: "/test-test",
 		},
 		{
 			key:      "http.request.referer",
-			expected: req.Referer(),
+			expected: "https://foo.com",
 		},
 		{
 			key:      "http.request.useragent",

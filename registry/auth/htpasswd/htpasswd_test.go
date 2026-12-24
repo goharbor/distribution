@@ -53,7 +53,7 @@ asdf:as#df
 valid:entry
 asdf
 `,
-			err: fmt.Errorf(`htpasswd: invalid entry at line 4: "asdf"`),
+			err: fmt.Errorf("htpasswd: invalid entry at line 4: expected username and password hash separated by a colon"),
 		},
 	} {
 

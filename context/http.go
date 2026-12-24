@@ -2,9 +2,11 @@ package context
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +158,55 @@ func GetRequestLogger(ctx context.Context) Logger {
 		"http.request.contenttype")
 }
 
+// RequestPathForLog returns the escaped request path without query parameters.
+func RequestPathForLog(r *http.Request) string {
+	if r.RequestURI == "*" {
+		return "*"
+	}
+	if r.URL != nil && r.URL.Path != "" {
+		return r.URL.EscapedPath()
+	}
+	if u, err := url.ParseRequestURI(r.RequestURI); err == nil && u.Path != "" {
+		return u.EscapedPath()
+	}
+	return "/"
+}
+
+// URLForLog returns only the origin of an HTTP URL. Endpoint paths as well as
+// user info and query parameters can carry credentials.
+func URLForLog(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
+		return "[REDACTED]"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// HTTPErrorForLog strips raw URLs and transport messages from HTTP client
+// errors while retaining the operation, endpoint and timeout status.
+func HTTPErrorForLog(err error) string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		return requestErr.Op + " " + URLForLog(requestErr.URL) + ": " + httpErrorKind(requestErr)
+	}
+	return httpErrorKind(err)
+}
+
+func httpErrorKind(err error) string {
+	var verificationErr *tls.CertificateVerificationError
+	if errors.As(err, &verificationErr) {
+		return "x509: certificate verification failed"
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
+		return "request timed out"
+	}
+	return "request failed"
+}
+
 // GetResponseLogger reads the current response stats and builds a logger.
 // Because the values are read at call time, pushing a logger returned from
 // this function on the context will lead to missing or invalid data. Only
@@ -205,7 +256,7 @@ func (ctx *httpRequestContext) Value(key interface{}) interface{} {
 
 		switch parts[2] {
 		case "uri":
-			return ctx.r.RequestURI
+			return RequestPathForLog(ctx.r)
 		case "remoteaddr":
 			return RemoteAddr(ctx.r)
 		case "method":
@@ -215,7 +266,7 @@ func (ctx *httpRequestContext) Value(key interface{}) interface{} {
 		case "referer":
 			referer := ctx.r.Referer()
 			if referer != "" {
-				return referer
+				return URLForLog(referer)
 			}
 		case "useragent":
 			return ctx.r.UserAgent()

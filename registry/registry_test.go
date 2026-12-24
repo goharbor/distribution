@@ -2,6 +2,7 @@ package registry
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -17,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"reflect"
@@ -27,6 +29,28 @@ import (
 	"github.com/docker/distribution/configuration"
 	_ "github.com/docker/distribution/registry/storage/driver/inmemory"
 )
+
+func TestAccessLogRedactsRequestCredentials(t *testing.T) {
+	var output bytes.Buffer
+	r := httptest.NewRequest(http.MethodPatch, "/v2/example/blobs/uploads/id?_state=synthetic-state", nil)
+	r.Header.Set("Referer", "https://example.com/private-path?token=synthetic-token")
+	handler := accessLogHandler(&output, http.HandlerFunc(func(w http.ResponseWriter, got *http.Request) {
+		if got != r || got.URL.Query().Get("_state") != "synthetic-state" {
+			t.Fatal("handler did not receive the original request")
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), r)
+	line := output.String()
+	for _, value := range []string{"synthetic-state", "synthetic-token", "private-path"} {
+		if strings.Contains(line, value) {
+			t.Errorf("access log contains %q", value)
+		}
+	}
+	if !strings.Contains(line, "PATCH /v2/example/blobs/uploads/id ") || !strings.Contains(line, " 202 ") {
+		t.Error("access log is missing the path or response status")
+	}
+}
 
 // Tests to ensure nextProtos returns the correct protocols when:
 // * config.HTTP.HTTP2.Disabled is not explicitly set => [h2 http/1.1]

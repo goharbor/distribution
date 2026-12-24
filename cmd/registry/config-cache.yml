@@ -14,7 +14,6 @@ storage:
             enabled: false
 http:
     addr: :5000
-    secret: asecretforlocaldevelopment
     debug:
         addr: localhost:5001
     headers:
@@ -35,8 +34,6 @@ notifications:
     endpoints:
         - name: local-8082
           url: http://localhost:5003/callback
-          headers:
-             Authorization: [Bearer <an example token>]
           timeout: 1s
           threshold: 10
           backoff: 1s
@@ -49,8 +46,6 @@ notifications:
           disabled: true
 proxy:
   remoteurl: https://registry-1.docker.io
-  username: username
-  password: password
 health:
   storagedriver:
     enabled: true

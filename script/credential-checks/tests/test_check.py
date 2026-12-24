@@ -111,17 +111,25 @@ class CommitTests(unittest.TestCase):
             self.assertEqual(check.select_scans(self.repo, merged), [])
 
     @unittest.skipUnless(shutil.which("go"), "requires Go")
-    def test_test_and_build_changes_never_reach_the_scanners(self):
+    def test_release_and_ci_inputs_reach_the_scanners(self):
         self.commit("cmd/registry/main_test.go", 'package main\nconst password = "synthetic-test-default"\n')
-        self.commit("build.sh", '#!/bin/sh\necho "$PASSWORD"\n')
+        self.commit("script/tests/build.sh", '#!/bin/sh\necho "$PASSWORD"\n')
+        self.commit("script/build.sh", '#!/bin/sh\necho "$PASSWORD"\n')
+        self.commit(".github/workflows/release.yml", "name: release\n")
+        self.commit("Dockerfile", "FROM scratch\n")
         head = self.commit("cmd/registry/config-dev.yml", "password: synthetic-example\n")
-        with patch.object(check, "scan_secrets") as secrets, patch.object(check, "scan_code") as code, \
+        scanned = []
+
+        def scanner(root):
+            scanned.append({path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()})
+            return []
+
+        with patch.object(check, "scan_secrets", side_effect=scanner), patch.object(check, "scan_code", side_effect=scanner), \
              contextlib.redirect_stdout(io.StringIO()):
             entry = check.scan_revision(self.repo, head, self.base, "changes")
         self.assertNotIn("error", entry, entry)
-        self.assertEqual(entry["product"]["scanned_files"], 0)
-        secrets.assert_not_called()
-        code.assert_not_called()
+        expected = {"cmd/registry/config-dev.yml", "Dockerfile", ".github/workflows/release.yml", "script/build.sh"}
+        self.assertEqual(scanned, [expected, expected])
 
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ("go", "semgrep", "codespell", "gitleaks")), "requires scanners and Go")
@@ -245,10 +253,10 @@ class GitleaksIntegrationTests(unittest.TestCase):
     def test_weak_defaults_and_target_ignore_files_cannot_hide_secrets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "config.yml").write_text('password: weak-default # gitleaks:allow\n')
+            (root / "config.yml").write_text('password: weak-default # gitleaks:allow\nhttp:\n  secret: weak-key\n')
             (root / ".gitleaks.toml").write_text('[allowlist]\npaths = [".*"]\n')
             findings = check.scan_secrets(root)
-            self.assertTrue(any(item["path"] == "config.yml" for item in findings))
+            self.assertEqual({item["line"] for item in findings if item["path"] == "config.yml"}, {1, 3})
 
     def test_code_variable_references_are_not_default_credentials(self):
         with tempfile.TemporaryDirectory() as temporary:

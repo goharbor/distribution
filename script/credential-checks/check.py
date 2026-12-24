@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scan changed or complete product-binary compilation inputs.
+"""Scan product compilation inputs, release configuration and CI files.
 
 Only trusted policy and tool binaries are executed. Source snapshots are data;
 their scripts, Git hooks, .gitleaksignore and Semgrep configuration are not used.
@@ -341,6 +341,14 @@ def write_report(path, scans):
     return 1 if stats["occurrences"] or stats["scanner_errors"] or stats["failed_commands"] else 0
 
 
+def release_inputs(root):
+    patterns = ("Dockerfile*", "docker-bake*.hcl", "cmd/registry/*.yml", "cmd/registry/*.yaml",
+                ".github/workflows/**/*.yml", ".github/workflows/**/*.yaml",
+                ".github/actions/**/*", "script/**/*.sh")
+    return {path.relative_to(root).as_posix() for pattern in patterns for path in root.glob(pattern)
+            if path.is_file() and not {"tests", "testdata"} & set(path.relative_to(root).parts)}
+
+
 def scan_revision(repo, sha, base=None, mode="full", scope_cache=None):
     entry = {"commit": sha, "base": base, "scope": "binary-" + mode, "findings": []}
     scope_cache = scope_cache if scope_cache is not None else {}
@@ -351,22 +359,21 @@ def scan_revision(repo, sha, base=None, mode="full", scope_cache=None):
             export_snapshot(repo, sha, root)
             targets = load_targets(POLICY / "targets.json")
             if sha not in scope_cache:
-                scope_cache[sha] = discover_files(root, targets)
-            compiled = scope_cache[sha]
-            selected = set(compiled)
+                scope_cache[sha] = discover_files(root, targets) | release_inputs(root)
+            available = scope_cache[sha]
+            selected = set(available)
             changes = {}
-            newly_compiled = set()
             if mode == "changes":
-                changes = changed_ranges(repo, sha, base, compiled)
+                changes = changed_ranges(repo, sha, base, available)
                 if base and base not in scope_cache:
                     before = Path(temporary) / "before"
                     before.mkdir()
                     export_snapshot(repo, base, before)
-                    scope_cache[base] = discover_files(before, targets, allow_missing=True)
-                newly_compiled = compiled - scope_cache.get(base, set())
-                selected = set(changes) | newly_compiled
+                    scope_cache[base] = discover_files(before, targets, allow_missing=True) | release_inputs(before)
+                newly_in_scope = available - scope_cache.get(base, set())
+                selected = set(changes) | newly_in_scope
             entry["product"] = {"entrypoints": targets["entrypoints"], "tags": targets["tags"],
-                                "platforms": targets["platforms"], "compiled_files": len(compiled),
+                                "platforms": targets["platforms"], "compiled_files": len(available - release_inputs(root)),
                                 "scanned_files": len(selected), "files": sorted(selected)}
             inputs = Path(temporary) / "inputs"
             inputs.mkdir()
@@ -378,13 +385,13 @@ def scan_revision(repo, sha, base=None, mode="full", scope_cache=None):
             entry["error"] = str(error) if isinstance(error, ScopeError) else "Product build-input discovery failed."
             return entry
         if not selected:
-            print(f"Scanned {sha} ({mode}): no product compilation inputs changed")
+            print(f"Scanned {sha} ({mode}): no credential scan inputs changed")
             return entry
         for name, scanner in (("gitleaks", scan_secrets), ("semgrep", scan_code)):
             try:
                 results = scanner(inputs)
                 if mode == "changes":
-                    direct = [item for item in results if item["path"] in newly_compiled or touches_change(item, changes)]
+                    direct = [item for item in results if item["path"] in newly_in_scope or touches_change(item, changes)]
                     indirect = [item for item in results if item not in direct]
                     if indirect:
                         before = Path(temporary) / "before"

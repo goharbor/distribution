@@ -96,19 +96,23 @@ func TestSanitizeURL(t *testing.T) {
 	}{
 		{
 			input:    "http://user:password@example.com/webhook",
-			expected: "http://user:xxxxx@example.com/webhook",
+			expected: "http://example.com",
 		},
 		{
 			input:    "https://admin:p%40ssword@example.com:8443/notify?param=1",
-			expected: "https://admin:xxxxx@example.com:8443/notify?param=1",
+			expected: "https://example.com:8443",
 		},
 		{
 			input:    "http://secret-token@example.com/webhook",
-			expected: "http://xxxxx@example.com/webhook",
+			expected: "http://example.com",
 		},
 		{
 			input:    "http://example.com/webhook?key=value",
-			expected: "http://example.com/webhook?key=value",
+			expected: "http://example.com",
+		},
+		{
+			input:    "http://broken%host/webhook?key=value",
+			expected: "[REDACTED]",
 		},
 		{
 			input:    "",
@@ -153,7 +157,7 @@ func TestMetricsExpvarSanitization(t *testing.T) {
 	for _, rec := range records {
 		if rec.Name == "test-masked-ep" {
 			found = true
-			if rec.URL != "http://myuser:xxxxx@example.com/notify" {
+			if rec.URL != "http://example.com" {
 				t.Errorf("expected URL to be sanitized in expvar, got %q", rec.URL)
 			}
 			if rec.Headers.Get("Authorization") != "********" {

@@ -10,7 +10,7 @@ id = "labelled-plaintext-secret"
 description = "Plaintext credential assignment (including low-entropy defaults)"
 # Go assignments are covered by syntax-aware Semgrep rules; applying this
 # textual rule to Go would mistake `secretKey = params.SecretKey` for a literal.
-regex = '''(?i)(?:password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key)[\s"']{0,3}[:=][\s"']{0,3}([a-z0-9][a-z0-9_./+@!#$%^&*=-]{3,})'''
+regex = '''(?i)(?:password|passwd|secret(?:[_-]?key)?|api[_-]?key|access[_-]?token|refresh[_-]?token)[\s"']{0,3}[:=][\s"']{0,3}([a-z0-9][a-z0-9_./+@!#$%^&*=-]{3,})'''
 secretGroup = 1
 keywords = ["password", "passwd", "secret", "token", "key"]
 

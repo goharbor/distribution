@@ -2,11 +2,11 @@ package notifications
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/docker/distribution/configuration"
+	dcontext "github.com/docker/distribution/context"
 )
 
 // EndpointConfig covers the optional configuration parameters for an active
@@ -109,19 +109,9 @@ func SanitizeHeaders(headers http.Header) http.Header {
 	return sanitizedHeaders
 }
 
-// SanitizeURL returns a URL string with sensitive userinfo credentials redacted.
+// SanitizeURL returns the endpoint origin for use in logs and diagnostics.
 func SanitizeURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	if u.User != nil {
-		if _, hasPassword := u.User.Password(); hasPassword {
-			return u.Redacted()
-		}
-		u.User = url.User("xxxxx")
-	}
-	return u.String()
+	return dcontext.URLForLog(rawURL)
 }
 
 // ReadMetrics populates em with metrics from the endpoint.

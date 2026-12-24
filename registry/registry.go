@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -165,7 +167,7 @@ func NewRegistry(ctx context.Context, config *configuration.Configuration) (*Reg
 	handler = health.Handler(handler)
 	handler = panicHandler(handler)
 	if !config.Log.AccessLog.Disabled {
-		handler = gorhandlers.CombinedLoggingHandler(os.Stdout, handler)
+		handler = accessLogHandler(os.Stdout, handler)
 	}
 
 	server := &http.Server{
@@ -181,6 +183,23 @@ func NewRegistry(ctx context.Context, config *configuration.Configuration) (*Reg
 
 // takes a list of cipher suites and converts it to a list of respective tls constants
 // if an empty list is provided, then the defaults will be used
+func accessLogHandler(output io.Writer, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logged := *r
+		logged.RequestURI = dcontext.RequestPathForLog(r)
+		logged.URL = &url.URL{Path: logged.RequestURI}
+		logged.Header = r.Header.Clone()
+		if r.Referer() != "" {
+			logged.Header.Set("Referer", dcontext.URLForLog(r.Referer()))
+		}
+		gorhandlers.CombinedLoggingHandler(output, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			next.ServeHTTP(w, r)
+			// Keep the logger's normal multipart cleanup for the served request.
+			logged.MultipartForm = r.MultipartForm
+		})).ServeHTTP(w, &logged)
+	})
+}
+
 func getCipherSuites(names []string) ([]uint16, error) {
 	if len(names) == 0 {
 		return defaultCipherSuites, nil
