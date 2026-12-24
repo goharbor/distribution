@@ -32,7 +32,7 @@ type proxyingRegistry struct {
 func NewRegistryPullThroughCache(ctx context.Context, registry distribution.Namespace, driver driver.StorageDriver, config configuration.Proxy) (distribution.Namespace, error) {
 	remoteURL, err := url.Parse(config.RemoteURL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid proxy remote URL: %s", dcontext.HTTPErrorForLog(err))
 	}
 
 	v := storage.NewVacuum(ctx, driver)
@@ -232,7 +232,7 @@ func (r *remoteAuthChallenger) tryEstablishChallenges(ctx context.Context) error
 		return err
 	}
 
-	dcontext.GetLogger(ctx).Infof("Challenge established with upstream : %s %s", remoteURL.String(), r.cm)
+	dcontext.GetLogger(ctx).Infof("Challenge established with upstream: %s", dcontext.URLForLog(remoteURL.String()))
 	return nil
 }
 

@@ -12,8 +12,6 @@ log:
       options:
         smtp:
           addr: mail.example.com:25
-          username: mailuser
-          password: password
           insecure: true
         from: sender@example.com
         to:
@@ -52,8 +50,6 @@ notifications:
     endpoints:
         - name: local-5003
           url: http://localhost:5003/callback
-          headers:
-             Authorization: [Bearer <an example token>]
           timeout: 1s
           threshold: 10
           backoff: 1s

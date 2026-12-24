@@ -326,7 +326,7 @@ func NewApp(ctx context.Context, config *configuration.Configuration) *App {
 			panic(err.Error())
 		}
 		app.isCache = true
-		dcontext.GetLogger(app).Info("Registry configured as a proxy cache to ", config.Proxy.RemoteURL)
+		dcontext.GetLogger(app).Info("Registry configured as a proxy cache to ", dcontext.URLForLog(config.Proxy.RemoteURL))
 	}
 	var ok bool
 	app.repoRemover, ok = app.registry.(distribution.RepositoryRemover)
@@ -594,6 +594,7 @@ func (app *App) configureRedis(configuration *configuration.Configuration) {
 				authArgs = append(authArgs, password)
 				if _, err = conn.Do("AUTH", authArgs...); err != nil {
 					defer conn.Close()
+					err = errors.New("redis authentication failed")
 					done(err)
 					return nil, err
 				}
@@ -628,7 +629,10 @@ func (app *App) configureRedis(configuration *configuration.Configuration) {
 
 	registry.(*expvar.Map).Set("redis", expvar.Func(func() interface{} {
 		return map[string]interface{}{
-			"Config": configuration.Redis,
+			"Config": map[string]interface{}{
+				"DB":        configuration.Redis.DB,
+				"EnableTLS": configuration.Redis.EnableTLS,
+			},
 			"Active": app.redis.ActiveCount(),
 		}
 	}))

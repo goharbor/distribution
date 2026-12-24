@@ -64,7 +64,7 @@ func TestHTTPSink(t *testing.T) {
 	server := httptest.NewTLSServer(serverHandler)
 
 	metrics := newSafeMetrics()
-	sink := newHTTPSink(server.URL, 0, nil, nil,
+	sink := newHTTPSink(server.URL+"/synthetic-path?token=synthetic-token", 0, nil, nil,
 		&endpointMetricsHTTPStatusListener{safeMetrics: metrics})
 
 	// first make sure that the default transport gives x509 untrusted cert error
@@ -72,6 +72,9 @@ func TestHTTPSink(t *testing.T) {
 	err := sink.Write(events...)
 	if !strings.Contains(err.Error(), "x509") {
 		t.Fatal("TLS server with default transport should give unknown CA error")
+	}
+	if strings.Contains(err.Error(), "synthetic-path") || strings.Contains(err.Error(), "synthetic-token") {
+		t.Fatal("notification error contains endpoint credentials")
 	}
 	if err := sink.Close(); err != nil {
 		t.Fatalf("unexpected error closing http sink: %v", err)

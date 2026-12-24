@@ -68,7 +68,7 @@ func parseHTPasswd(rd io.Reader) (map[string][]byte, error) {
 
 		i := strings.Index(t, ":")
 		if i < 0 || i >= len(t) {
-			return nil, fmt.Errorf("htpasswd: invalid entry at line %d: %q", line, scanner.Text())
+			return nil, fmt.Errorf("htpasswd: invalid entry at line %d: expected username and password hash separated by a colon", line)
 		}
 
 		entries[t[:i]] = []byte(t[i+1:])

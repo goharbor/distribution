@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"expvar"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -162,6 +163,41 @@ func TestNewApp(t *testing.T) {
 
 // TestNewApp covers the creation of an application via NewApp with a
 // configuration(with redis).
+func TestRedisDiagnosticsOmitCredentials(t *testing.T) {
+	app := &App{}
+	config := &configuration.Configuration{}
+	config.Redis.Addr = "localhost:6379"
+	config.Redis.DB = 3
+	config.Redis.Username = "synthetic-user"
+	config.Redis.Password = "synthetic-password"
+
+	registry, _ := expvar.Get("registry").(*expvar.Map)
+	var previous expvar.Var
+	if registry != nil {
+		previous = registry.Get("redis")
+	}
+	app.configureRedis(config)
+	registry = expvar.Get("registry").(*expvar.Map)
+	t.Cleanup(func() {
+		if previous == nil {
+			registry.Delete("redis")
+		} else {
+			registry.Set("redis", previous)
+		}
+	})
+	var report struct {
+		Config map[string]interface{}
+		Active int
+	}
+	if err := json.Unmarshal([]byte(registry.Get("redis").String()), &report); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]interface{}{"DB": float64(3), "EnableTLS": false}
+	if !reflect.DeepEqual(report.Config, expected) {
+		t.Error("redis diagnostics did not emit only the allowed configuration fields")
+	}
+}
+
 func TestNewAppWithRedis(t *testing.T) {
 	config := configuration.Configuration{
 		Storage: configuration.Storage{
