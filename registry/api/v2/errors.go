@@ -142,4 +142,11 @@ var (
 		the maximum allowed.`,
 		HTTPStatusCode: http.StatusBadRequest,
 	})
+	// ErrorCodeUnsupportedMediaType is returned for unsupported blob chunk content types.
+	ErrorCodeUnsupportedMediaType = errcode.Register(errGroup, errcode.ErrorDescriptor{
+		Value:          "UNSUPPORTED_MEDIA_TYPE",
+		Message:        "The blob chunk Content-Type is unsupported. Use application/octet-stream.",
+		Description:    "The registry accepts application/octet-stream for blob upload chunks.",
+		HTTPStatusCode: http.StatusUnsupportedMediaType,
+	})
 )

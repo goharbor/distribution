@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/docker/distribution"
 	"github.com/docker/distribution/context"
 	"github.com/docker/distribution/registry/api/errcode"
 	v2 "github.com/docker/distribution/registry/api/v2"
+	"github.com/docker/distribution/registry/proxy"
 	"github.com/gorilla/handlers"
 	"github.com/opencontainers/go-digest"
 )
@@ -58,19 +60,37 @@ func (bh *blobHandler) GetBlob(w http.ResponseWriter, r *http.Request) {
 	blobs := bh.Repository.Blobs(bh)
 	desc, err := blobs.Stat(bh, bh.Digest)
 	if err != nil {
-		if err == distribution.ErrBlobUnknown {
-			bh.Errors = append(bh.Errors, v2.ErrorCodeBlobUnknown.WithDetail(bh.Digest))
-		} else {
-			bh.Errors = append(bh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
-		}
+		bh.reportBlobPullError(err)
 		return
 	}
 
 	if err := blobs.ServeBlob(bh, w, r, desc.Digest); err != nil {
-		context.GetLogger(bh).Debugf("unexpected error getting blob HTTP handler: %v", err)
-		bh.Errors = append(bh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
+		if status, _ := bh.Value("http.response.status").(int); status != 0 {
+			context.GetLogger(bh).Errorf("Blob pull failed after the response started: %v", err)
+			return
+		}
+		w.Header().Del("Content-Length")
+		w.Header().Del("Docker-Content-Digest")
+		w.Header().Del("ETag")
+		bh.reportBlobPullError(err)
+	}
+}
+
+func (bh *blobHandler) reportBlobPullError(err error) {
+	if errors.Is(err, distribution.ErrBlobUnknown) {
+		bh.Errors = append(bh.Errors, v2.ErrorCodeBlobUnknown.WithDetail(bh.Digest))
 		return
 	}
+
+	var upstream *proxy.BlobPullError
+	if errors.As(err, &upstream) {
+		context.GetLogger(bh).Errorf("Upstream blob pull failed: %v (cause type: %T)", upstream, upstream.Unwrap())
+		bh.Errors = append(bh.Errors, bh.operationError(upstream.Error()))
+		return
+	}
+
+	context.GetLogger(bh).Errorf("Blob pull from registry storage failed: %v", err)
+	bh.Errors = append(bh.Errors, bh.operationError("The registry could not read the blob from storage. Check the storage backend and use the request ID to find the failure in the registry logs."))
 }
 
 // DeleteBlob deletes a layer blob

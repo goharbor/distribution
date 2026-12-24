@@ -2,17 +2,21 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/ioutil"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/distribution/reference"
 	"github.com/docker/distribution"
+	"github.com/docker/distribution/registry/api/errcode"
 	"github.com/docker/distribution/registry/proxy/scheduler"
 	"github.com/docker/distribution/registry/storage"
 	"github.com/docker/distribution/registry/storage/cache/memory"
@@ -409,5 +413,48 @@ func testProxyStoreServe(t *testing.T, te *testEnv, numClients int) {
 	defer sbsMu.Unlock()
 	if (*remoteStats)["stat"] != remoteStatCount && (*remoteStats)["open"] != remoteOpenCount {
 		t.Fatalf("unexpected remote stats: %#v", remoteStats)
+	}
+}
+
+type blobStatErrorStore struct {
+	distribution.BlobStore
+	err error
+}
+
+func (s blobStatErrorStore) Stat(context.Context, digest.Digest) (distribution.Descriptor, error) {
+	return distribution.Descriptor{}, s.err
+}
+
+func TestProxyBlobStatErrorContext(t *testing.T) {
+	const internalDetail = "upstream response detail"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"missing blob", distribution.ErrBlobUnknown, ""},
+		{"upstream auth", errcode.Errors{errcode.ErrorCodeDenied.WithMessage(internalDetail)}, "pull permissions"},
+		{"upstream rate limit", errcode.ErrorCodeTooManyRequests, "rate limit resets"},
+		{"upstream unavailable", &url.Error{Op: "Head", URL: "https://example.invalid", Err: errors.New(internalDetail)}, "upstream URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := proxyBlobStore{
+				localStore:     blobStatErrorStore{err: distribution.ErrBlobUnknown},
+				remoteStore:    blobStatErrorStore{err: tc.err},
+				authChallenger: &mockChallenger{},
+			}
+			_, err := store.Stat(context.Background(), digest.FromString("test blob"))
+			if tc.err == distribution.ErrBlobUnknown {
+				if err != tc.err {
+					t.Fatalf("missing blob error changed: %v", err)
+				}
+				return
+			}
+			var pullError *BlobPullError
+			if !errors.As(err, &pullError) || pullError.Unwrap().Error() != tc.err.Error() ||
+				!strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), internalDetail) {
+				t.Fatalf("expected contextual and redacted upstream error, got %v", err)
+			}
+		})
 	}
 }

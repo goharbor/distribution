@@ -1144,6 +1144,7 @@ The error codes encountered via the API are enumerated in the following table:
  `NAME_UNKNOWN` | repository name not known to registry | This is returned if the name used during an operation is unknown to the registry.
  `SIZE_INVALID` | provided length did not match content length | When a layer is uploaded, the provided size will be checked against the uploaded content. If they do not match, this error will be returned.
  `TAG_INVALID` | manifest tag did not match URI | During a manifest upload, if the tag in the manifest does not match the uri tag, this error will be returned.
+ `UNSUPPORTED_MEDIA_TYPE` | The blob chunk Content-Type is unsupported. Use application/octet-stream. | The registry accepts application/octet-stream for blob upload chunks.
  `UNAUTHORIZED` | authentication required | The access controller was unable to authenticate the client. Often this will be accompanied by a Www-Authenticate HTTP response header indicating how to authenticate.
  `DENIED` | requested access to the resource is denied | The access controller denied access for the operation on a resource.
  `UNSUPPORTED` | operation unsupported | The operation was unsupported due to a missing implementation or invalid set of parameters.
@@ -4368,6 +4369,36 @@ The following headers will be returned with the response:
 
 
 
+###### On Failure: Unsupported Media Type
+
+```
+415 Unsupported Media Type
+Content-Type: application/json; charset=utf-8
+
+{
+	"errors": [
+	    {
+            "code": <error code>,
+            "message": "<error message>",
+            "detail": ...
+        },
+        ...
+    ]
+}
+```
+
+The blob chunk Content-Type is unsupported. Use application/octet-stream.
+
+
+
+The error codes that may be included in the response body are enumerated below:
+
+|Code|Message|Description|
+|----|-------|-----------|
+| `UNSUPPORTED_MEDIA_TYPE` | The blob chunk Content-Type is unsupported. Use application/octet-stream. | The registry accepts application/octet-stream for blob upload chunks. |
+
+
+
 ###### On Failure: Bad Request
 
 ```
@@ -4631,6 +4662,36 @@ The following headers will be returned with the response:
 |`Content-Length`|The `Content-Length` header must be zero and the body must be empty.|
 |`Docker-Upload-UUID`|Identifies the docker upload uuid for the current request.|
 
+
+
+
+###### On Failure: Unsupported Media Type
+
+```
+415 Unsupported Media Type
+Content-Type: application/json; charset=utf-8
+
+{
+	"errors": [
+	    {
+            "code": <error code>,
+            "message": "<error message>",
+            "detail": ...
+        },
+        ...
+    ]
+}
+```
+
+The blob chunk Content-Type is unsupported. Use application/octet-stream.
+
+
+
+The error codes that may be included in the response body are enumerated below:
+
+|Code|Message|Description|
+|----|-------|-----------|
+| `UNSUPPORTED_MEDIA_TYPE` | The blob chunk Content-Type is unsupported. Use application/octet-stream. | The registry accepts application/octet-stream for blob upload chunks. |
 
 
 

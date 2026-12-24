@@ -2,14 +2,17 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 
 	"github.com/distribution/reference"
 	"github.com/docker/distribution"
 	dcontext "github.com/docker/distribution/context"
+	"github.com/docker/distribution/registry/api/errcode"
 	"github.com/docker/distribution/registry/proxy/scheduler"
 	"github.com/opencontainers/go-digest"
 )
@@ -23,6 +26,46 @@ type proxyBlobStore struct {
 }
 
 var _ distribution.BlobStore = &proxyBlobStore{}
+
+// BlobPullError describes an upstream failure without exposing the upstream response.
+type BlobPullError struct {
+	cause error
+}
+
+func (e *BlobPullError) Error() string {
+	var upstreamErrors errcode.Errors
+	if !errors.As(e.cause, &upstreamErrors) {
+		upstreamErrors = errcode.Errors{e.cause}
+	}
+	for _, upstreamError := range upstreamErrors {
+		var codedError errcode.ErrorCoder
+		if errors.As(upstreamError, &codedError) {
+			switch codedError.ErrorCode() {
+			case errcode.ErrorCodeUnauthorized, errcode.ErrorCodeDenied:
+				return "The upstream registry denied the blob pull. Check the proxy credentials and pull permissions on the upstream repository."
+			case errcode.ErrorCodeTooManyRequests:
+				return "The upstream registry rate-limited the blob pull. Retry after the upstream rate limit resets."
+			}
+		}
+	}
+
+	var networkError *url.Error
+	if errors.As(e.cause, &networkError) {
+		return "The blob pull could not complete a request to the upstream registry or its token service. Check the upstream URL, network connection, and TLS configuration."
+	}
+	return "The upstream registry could not serve the blob. Check upstream availability and use the request ID to find the failure in the registry logs."
+}
+
+func (e *BlobPullError) Unwrap() error {
+	return e.cause
+}
+
+func upstreamBlobError(err error) error {
+	if err == nil || err == distribution.ErrBlobUnknown {
+		return err
+	}
+	return &BlobPullError{cause: err}
+}
 
 // inflight tracks currently downloading blobs
 var inflight = make(map[digest.Digest]struct{})
@@ -40,22 +83,25 @@ func setResponseHeaders(w http.ResponseWriter, length int64, mediaType string, d
 func (pbs *proxyBlobStore) copyContent(ctx context.Context, dgst digest.Digest, writer io.Writer) (distribution.Descriptor, error) {
 	desc, err := pbs.remoteStore.Stat(ctx, dgst)
 	if err != nil {
-		return distribution.Descriptor{}, err
+		return distribution.Descriptor{}, upstreamBlobError(err)
 	}
+
+	remoteReader, err := pbs.remoteStore.Open(ctx, dgst)
+	if err != nil {
+		return distribution.Descriptor{}, upstreamBlobError(err)
+	}
+
+	defer remoteReader.Close()
 
 	if w, ok := writer.(http.ResponseWriter); ok {
 		setResponseHeaders(w, desc.Size, desc.MediaType, dgst)
 	}
 
-	remoteReader, err := pbs.remoteStore.Open(ctx, dgst)
-	if err != nil {
-		return distribution.Descriptor{}, err
-	}
-
-	defer remoteReader.Close()
-
 	_, err = io.CopyN(writer, remoteReader, desc.Size)
 	if err != nil {
+		if _, ok := writer.(http.ResponseWriter); ok {
+			return distribution.Descriptor{}, upstreamBlobError(err)
+		}
 		return distribution.Descriptor{}, err
 	}
 
@@ -122,7 +168,7 @@ func (pbs *proxyBlobStore) ServeBlob(ctx context.Context, w http.ResponseWriter,
 	}
 
 	if err := pbs.authChallenger.tryEstablishChallenges(ctx); err != nil {
-		return err
+		return upstreamBlobError(err)
 	}
 
 	mu.Lock()
@@ -167,10 +213,11 @@ func (pbs *proxyBlobStore) Stat(ctx context.Context, dgst digest.Digest) (distri
 	}
 
 	if err := pbs.authChallenger.tryEstablishChallenges(ctx); err != nil {
-		return distribution.Descriptor{}, err
+		return distribution.Descriptor{}, upstreamBlobError(err)
 	}
 
-	return pbs.remoteStore.Stat(ctx, dgst)
+	desc, err = pbs.remoteStore.Stat(ctx, dgst)
+	return desc, upstreamBlobError(err)
 }
 
 func (pbs *proxyBlobStore) Get(ctx context.Context, dgst digest.Digest) ([]byte, error) {

@@ -46,6 +46,14 @@ func (ctx *Context) Value(key interface{}) interface{} {
 	return ctx.Context.Value(key)
 }
 
+func (ctx *Context) operationError(message string) errcode.Error {
+	apiError := errcode.ErrorCodeUnknown.WithMessage(message)
+	if requestID := dcontext.GetRequestID(ctx); requestID != "" {
+		return apiError.WithDetail(map[string]string{"request_id": requestID})
+	}
+	return apiError
+}
+
 func getName(ctx context.Context) (name string) {
 	return dcontext.GetStringValue(ctx, "vars.name")
 }

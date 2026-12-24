@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 
@@ -77,13 +78,20 @@ func blobUploadDispatcher(ctx *Context, r *http.Request) http.Handler {
 
 		if size := upload.Size(); size != buh.State.Offset {
 			defer upload.Close()
-			dcontext.GetLogger(ctx).Errorf("upload resumed at wrong offest: %d != %d", size, buh.State.Offset)
+			dcontext.GetLogger(ctx).Errorf("upload resumed at the wrong offset: got %d, expected %d", size, buh.State.Offset)
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				buh.Errors = append(buh.Errors, v2.ErrorCodeBlobUploadInvalid.WithDetail(err))
 				upload.Cancel(buh)
 			})
 		}
-		return closeResources(handler, buh.Upload)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				if !buh.uploadClosed {
+					buh.Upload.Close()
+				}
+			}()
+			handler.ServeHTTP(w, r)
+		})
 	}
 
 	return handler
@@ -99,7 +107,8 @@ type blobUploadHandler struct {
 
 	Upload distribution.BlobWriter
 
-	State blobUploadState
+	State        blobUploadState
+	uploadClosed bool
 }
 
 // StartBlobUpload begins the blob upload process and allocates a server-side
@@ -136,7 +145,12 @@ func (buh *blobUploadHandler) StartBlobUpload(w http.ResponseWriter, r *http.Req
 	buh.Upload = upload
 
 	if err := buh.blobUploadResponse(w, r, true); err != nil {
-		buh.Errors = append(buh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
+		buh.reportUploadError("initialize", err)
+		if !buh.uploadClosed {
+			if cleanupErr := upload.Cancel(buh); cleanupErr != nil {
+				dcontext.GetLogger(buh).Errorf("Failed to clean up the new blob upload: %v", cleanupErr)
+			}
+		}
 		return
 	}
 
@@ -155,7 +169,7 @@ func (buh *blobUploadHandler) GetUploadStatus(w http.ResponseWriter, r *http.Req
 	// resumable upload is supported. This will enable returning a non-zero
 	// range for clients to begin uploading at an offset.
 	if err := buh.blobUploadResponse(w, r, true); err != nil {
-		buh.Errors = append(buh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
+		buh.reportUploadError("read the status of", err)
 		return
 	}
 
@@ -171,10 +185,12 @@ func (buh *blobUploadHandler) PatchBlobData(w http.ResponseWriter, r *http.Reque
 	}
 
 	ct := r.Header.Get("Content-Type")
-	if ct != "" && ct != "application/octet-stream" {
-		buh.Errors = append(buh.Errors, errcode.ErrorCodeUnknown.WithDetail(fmt.Errorf("bad Content-Type")))
-		// TODO(dmcgowan): encode error
-		return
+	if ct != "" {
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || mediaType != "application/octet-stream" {
+			buh.Errors = append(buh.Errors, v2.ErrorCodeUnsupportedMediaType)
+			return
+		}
 	}
 
 	// TODO(dmcgowan): support Content-Range header to seek and write range
@@ -185,7 +201,7 @@ func (buh *blobUploadHandler) PatchBlobData(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := buh.blobUploadResponse(w, r, false); err != nil {
-		buh.Errors = append(buh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
+		buh.reportUploadError("save the progress of", err)
 		return
 	}
 
@@ -207,14 +223,20 @@ func (buh *blobUploadHandler) PutBlobUploadComplete(w http.ResponseWriter, r *ht
 
 	if dgstStr == "" {
 		// no digest? return error, but allow retry.
-		buh.Errors = append(buh.Errors, v2.ErrorCodeDigestInvalid.WithDetail("digest missing"))
+		buh.Errors = append(buh.Errors, v2.ErrorCodeDigestInvalid.WithMessage("The digest query parameter is missing. Provide the digest of the uploaded blob and retry."))
 		return
 	}
 
 	dgst, err := digest.Parse(dgstStr)
 	if err != nil {
-		// no digest? return error, but allow retry.
-		buh.Errors = append(buh.Errors, v2.ErrorCodeDigestInvalid.WithDetail("digest parsing failed"))
+		message := "The digest query parameter is malformed. Provide the blob digest in algorithm:encoded form and retry."
+		switch err {
+		case digest.ErrDigestUnsupported:
+			message = "The digest query parameter uses an unsupported algorithm. Use a supported digest algorithm such as sha256 and retry."
+		case digest.ErrDigestInvalidLength:
+			message = "The digest query parameter has the wrong length for its algorithm. Use the complete digest of the uploaded blob and retry."
+		}
+		buh.Errors = append(buh.Errors, v2.ErrorCodeDigestInvalid.WithMessage(message))
 		return
 	}
 
@@ -275,11 +297,18 @@ func (buh *blobUploadHandler) CancelBlobUpload(w http.ResponseWriter, r *http.Re
 
 	w.Header().Set("Docker-Upload-UUID", buh.UUID)
 	if err := buh.Upload.Cancel(buh); err != nil {
-		dcontext.GetLogger(buh).Errorf("error encountered canceling upload: %v", err)
-		buh.Errors = append(buh.Errors, errcode.ErrorCodeUnknown.WithDetail(err))
+		buh.reportUploadError("cancel", err)
+		return
 	}
+	buh.uploadClosed = true
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (buh *blobUploadHandler) reportUploadError(operation string, err error) {
+	dcontext.GetLogger(buh).Errorf("Failed to %s blob upload: %v", operation, err)
+	message := fmt.Sprintf("Unable to %s the blob upload. Check the registry logs for the request ID before retrying.", operation)
+	buh.Errors = append(buh.Errors, buh.operationError(message))
 }
 
 // blobUploadResponse provides a standard request for uploading blobs and
@@ -291,7 +320,10 @@ func (buh *blobUploadHandler) blobUploadResponse(w http.ResponseWriter, r *http.
 	// TODO(stevvooe): Need a better way to manage the upload state automatically.
 	buh.State.Name = buh.Repository.Named().Name()
 	buh.State.UUID = buh.Upload.ID()
-	buh.Upload.Close()
+	if err := buh.Upload.Close(); err != nil {
+		return fmt.Errorf("could not close the upload writer. Check the registry storage logs: %w", err)
+	}
+	buh.uploadClosed = true
 	buh.State.Offset = buh.Upload.Size()
 	buh.State.StartedAt = buh.Upload.StartedAt()
 

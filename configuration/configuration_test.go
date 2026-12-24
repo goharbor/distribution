@@ -557,3 +557,12 @@ func copyConfig(config Configuration) *Configuration {
 
 	return configCopy
 }
+
+func TestParseRejectsConflictingStorageDrivers(t *testing.T) {
+	t.Setenv("REGISTRY_STORAGE_INMEMORY", "{}")
+	_, err := Parse(strings.NewReader("version: 0.1\nstorage: filesystem\n"))
+	if err == nil || !strings.Contains(err.Error(), "filesystem, inmemory") ||
+		!strings.Contains(err.Error(), "Configure exactly one driver") {
+		t.Fatalf("expected actionable error for conflicting storage drivers, got %v", err)
+	}
+}
