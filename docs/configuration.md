@@ -481,6 +481,16 @@ returns an error. You can choose any of these backend storage drivers:
 | `swift`             | Uses Openstack Swift object storage. See the [driver's reference documentation](https://github.com/docker/docker.github.io/tree/master/registry/storage-drivers/swift.md).                                                                                                               |
 | `oss`               | Uses Aliyun OSS for object storage. See the [driver's reference documentation](https://github.com/docker/docker.github.io/tree/master/registry/storage-drivers/oss.md).                                                                                                                  |
 
+For S3, setting `regionendpoint` defaults to path-style addressing. To use
+virtual-hosted addressing with a compatible endpoint, set `forcepathstyle: false`
+and supply the endpoint without the bucket name. For example, with
+`regionendpoint: https://objects.example.com` and `bucket: test-bucket`, the SDK
+can address `https://test-bucket.objects.example.com/key`. The bucket name,
+DNS and TLS certificate must support this form. The SDK can fall back to
+path-style addressing, for example for dotted bucket names over HTTPS.
+Without `regionendpoint`, the SDK default applies unless you force path-style
+addressing with `forcepathstyle: true`. Neither setting changes `rootdirectory`.
+
 For testing only, you can use the [`inmemory` storage
 driver](https://github.com/docker/docker.github.io/tree/master/registry/storage-drivers/inmemory.md).
 If you would like to run a registry from volatile memory, use the
