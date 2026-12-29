@@ -365,7 +365,17 @@ func FromParameters(parameters map[string]interface{}) (*Driver, error) {
 		fmt.Sprint(sessionToken),
 	}
 
-	return New(params)
+	switch v := parameters["forcepathstyle"].(type) {
+	case nil:
+		return New(params)
+	case bool:
+		return newDriver(params, v)
+	case string:
+		if forcePathStyle, err := strconv.ParseBool(v); err == nil {
+			return newDriver(params, forcePathStyle)
+		}
+	}
+	return nil, fmt.Errorf("the forcepathstyle parameter should be a boolean")
 }
 
 // getParameterAsInt64 converts parameters[name] to an int64 value (using
@@ -400,6 +410,11 @@ func getParameterAsInt64(parameters map[string]interface{}, name string, default
 // New constructs a new Driver with the given AWS credentials, region, encryption flag, and
 // bucketName
 func New(params DriverParameters) (*Driver, error) {
+	// Preserve path-style addressing for custom endpoints by default.
+	return newDriver(params, params.RegionEndpoint != "")
+}
+
+func newDriver(params DriverParameters, forcePathStyle bool) (*Driver, error) {
 	if !params.V4Auth &&
 		(params.RegionEndpoint == "" ||
 			strings.Contains(params.RegionEndpoint, "s3.amazonaws.com")) {
@@ -425,8 +440,10 @@ func New(params DriverParameters) (*Driver, error) {
 	})
 
 	if params.RegionEndpoint != "" {
-		awsConfig.WithS3ForcePathStyle(true)
 		awsConfig.WithEndpoint(params.RegionEndpoint)
+	}
+	if forcePathStyle || params.RegionEndpoint != "" {
+		awsConfig.WithS3ForcePathStyle(forcePathStyle)
 	}
 
 	awsConfig.WithCredentials(creds)
